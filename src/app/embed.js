@@ -12,6 +12,7 @@
  */
 
 import * as Cesium from 'cesium';
+import { planPlaybackFrame } from './planPlayback.js';
 import { announceNavigationAuthority } from '../navigationPolicy.js';
 import { annotationsFromParams, createView } from '../view/index.js';
 
@@ -364,19 +365,17 @@ export function installViews({
     post({type:'gev:viewport', west:deg(west), east:deg(east), north:deg(north), south:deg(south), interacted: userMoved, actualCamera:actualCamera()});
   };
   const stopViewport = viewer.camera?.moveEnd?.addEventListener(() => { const moved = interacted; interacted = false; viewport(moved); });
-  // Coordinate-only camera tour: linear legs, six seconds per leg, two-second stops.
+  // Coordinate-only close / hold / pull-back / straight-leg camera tour.
   let tour = null, tourFrame = null;
   const stopTour = () => { tour = null; if (tourFrame !== null) cancelAnimationFrame(tourFrame); tourFrame = null; };
   signal?.addEventListener('abort', stopTour, {once:true});
   const tickTour = (now) => {
     if (!tour || tour.paused) return;
     const elapsed = tour.elapsed + now - tour.started;
-    const leg = Math.floor(elapsed / 8000), fraction = Math.min(1, (elapsed % 8000) / 6000);
-    const a = tour.points[Math.min(leg,tour.points.length-1)], b = tour.points[Math.min(leg+1,tour.points.length-1)];
-    const longitudeDelta = ((b.longitude-a.longitude+540)%360)-180;
-    viewer.camera.setView({destination:Cesium.Cartesian3.fromDegrees(a.longitude+longitudeDelta*fraction,a.latitude+(b.latitude-a.latitude)*fraction,1500),orientation:{heading:0,pitch:Cesium.Math.toRadians(-55),roll:0}});
+    const frame = planPlaybackFrame(tour.points, elapsed);
+    viewer.camera.setView({destination:Cesium.Cartesian3.fromDegrees(frame.longitude,frame.latitude,frame.height),orientation:{heading:0,pitch:Cesium.Math.toRadians(-55),roll:0}});
     viewer.scene?.requestRender?.();
-    if (leg >= tour.points.length-1) { stopTour(); return; }
+    if (frame.done) { stopTour(); return; }
     tourFrame = requestAnimationFrame(tickTour);
   };
   const onMessage = (event) => {
