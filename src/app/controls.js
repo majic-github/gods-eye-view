@@ -1,3 +1,4 @@
+import { isEmbedded } from './embed.js';
 import { catalogControlServices } from './catalog.js';
 import { StyleManager } from '../ui/composition.js';
 import { flyToAustin } from '../camera.js';
@@ -48,7 +49,9 @@ export function createApplicationControls({
   defer(() => cockpitCloudEffects?.destroy());
 
   // If no share link state, do default fly-to Austin
-  if (!styleManager.hasShareState) {
+  if (isEmbedded()) {
+    loaderStatus.textContent = t('Loading map…');
+  } else if (!styleManager.hasShareState) {
     loaderStatus.textContent = t('Flying to Austin, TX...');
     defer(flyToAustin(viewer));
   } else {

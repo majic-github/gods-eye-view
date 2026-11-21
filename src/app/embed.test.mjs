@@ -152,6 +152,7 @@ test('an embedded page takes views only from its parent and answers it', async (
     id: 4,
     view: { camera: { lat: 1, lon: 2 }, style: 'snow' },
   });
+  send(parent, { type: 'gev:view', id: 5, clear: true });
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.deepEqual(posted[1], {
     type: 'gev:view-applied',
@@ -175,10 +176,13 @@ test('an embedded page takes views only from its parent and answers it', async (
     ),
   );
   assert.equal(posted.filter((message) => message.id === 1).length, 0);
+  assert.equal(posted[4].id, 5);
+  assert.deepEqual(posted[4].steps.map(({step, ok}) => ({step, ok})), [{step: 'clear_annotations', ok: true}]);
   // Ready names no data and goes to any parent; answers go only to the
   // origin that asked.
   assert.deepEqual(targets, [
     '*',
+    'https://host.example',
     'https://host.example',
     'https://host.example',
     'https://host.example',

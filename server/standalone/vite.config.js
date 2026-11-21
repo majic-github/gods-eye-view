@@ -17,6 +17,10 @@ export default defineConfig(({ command, mode }) => {
   for (const [key, value] of Object.entries(loaded)) {
     if (process.env[key] === undefined) process.env[key] = value;
   }
+  // The local Discovery app is the only default framing origin in development.
+  if (command === 'serve' && mode === 'development' && process.env.GEV_EMBED_FRAME_ANCESTORS === undefined) {
+    process.env.GEV_EMBED_FRAME_ANCESTORS = 'http://127.0.0.1:3002 http://localhost:3002';
+  }
   const tools = standaloneVoiceTools();
   return createBrowserViteConfig({
     plugins: [

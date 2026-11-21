@@ -730,3 +730,13 @@ test('only an explicit navigation request permits resolving distant annotation t
   assert.deepEqual(received.map(options => options.allowDistant), [false, true]);
   engine.destroy();
 });
+
+test('plan arrows suppress computed distance labels without a routing request', async (t) => {
+  installAnimationFrameStubs(t);
+  const rendered=[];
+  const {renderer}=throwingRendererHarness();renderer.add=annotation=>rendered.push(annotation);
+  renderer.destroy=()=>{};
+  const engine=createAnnotationEngine({viewer:{},renderer,resolveTarget:async options=>({lat:options.latitude,lon:options.longitude,height:0})});
+  const result=await engine.annotate([{type:'arrow',latitude:25,longitude:-80,toLatitude:26,toLongitude:-81,label:'Visit order · straight connection',showDistance:false}]);
+  assert.equal(result.drawn,1);assert.equal(rendered[0].label,'Visit order · straight connection');engine.destroy();
+});

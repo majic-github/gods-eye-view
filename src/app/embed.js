@@ -173,7 +173,7 @@ function flyTo(viewer, camera) {
  */
 export async function applyView(
   view,
-  { viewer, dataManager, run, signal, retryMs = FOLLOW_RETRY_MS },
+  { viewer, dataManager, run, signal, immediateCamera = false, retryMs = FOLLOW_RETRY_MS },
 ) {
   const steps = [];
   const act = async (name, args) => {
@@ -207,8 +207,20 @@ export async function applyView(
   await act('clear_annotations', {});
   if (view.annotations.length)
     await act('annotate_map', { annotations: [...view.annotations] });
+  const cameraStep = async () => {
+    if (immediateCamera && typeof viewer.camera.setView === 'function') {
+      const {lat, lon, altitude_m, heading_deg, pitch_deg} = view.camera;
+      viewer.camera.cancelFlight?.();
+      viewer.camera.setView({
+        destination: Cesium.Cartesian3.fromDegrees(lon, lat, altitude_m),
+        orientation: {heading: Cesium.Math.toRadians(heading_deg), pitch: Cesium.Math.toRadians(pitch_deg), roll: 0},
+      });
+      viewer.scene.requestRender();
+      steps.push({step:'camera', ok:true});
+    } else steps.push({ step: 'camera', ok: await flyTo(viewer, view.camera) });
+  };
   if (!view.follow) {
-    steps.push({ step: 'camera', ok: await flyTo(viewer, view.camera) });
+    await cameraStep();
     return steps;
   }
   // A followed entity owns the camera, and a camera flight would end the
@@ -227,7 +239,7 @@ export async function applyView(
   };
   let followed = await follow();
   if (!followed) {
-    steps.push({ step: 'camera', ok: await flyTo(viewer, view.camera) });
+    await cameraStep();
     for (let attempt = 1; attempt < FOLLOW_ATTEMPTS && !followed; attempt++) {
       if (signal?.aborted) break;
       await delay(retryMs, signal);
@@ -270,23 +282,168 @@ export function installViews({
     : () => {};
   // A framing page talks to the app across frames; an inline panel shares
   // the page with it and talks through the page's own window.
-  const peer = isEmbeddedInline() ? windowRef : windowRef.parent;
+  const opener = windowRef.parent === windowRef && windowRef.opener;
+  const openerOrigin = new URLSearchParams(location?.search || '').get('openerOrigin');
+  const allowedOpeners = (import.meta.env?.GEV_EMBED_FRAME_ANCESTORS || '').split(/\s+/);
+  const canUseOpener = opener && openerOrigin && (allowedOpeners.includes(openerOrigin) ||
+    allowedOpeners.includes('*') || allowedOpeners.includes("'self'") && openerOrigin === location?.origin);
+  let loadingCover;
+  if (canUseOpener && windowRef.document.createElement) {
+    loadingCover = windowRef.document.createElement('div');
+    loadingCover.setAttribute('role', 'status');
+    loadingCover.textContent = 'Loading ' + (new URLSearchParams(location.search).get('mapArea') || 'trip') + ' map…';
+    Object.assign(loadingCover.style, {position:'fixed', inset:'0', zIndex:'99999', background:'#06162b',
+      color:'white', display:'grid', placeItems:'center'});
+    windowRef.document.body.append(loadingCover);
+  }
+  const viewApplied = () => {
+    loadingCover?.remove();
+    if (typeof windowRef.dispatchEvent === 'function') windowRef.dispatchEvent(new Event('gev:embed-view-applied'));
+  };
+  const peer = isEmbeddedInline() ? windowRef : canUseOpener ? opener : windowRef.parent;
   // Answers go back only to the origin that asked. An inline panel posts to
   // its own window, and a sandboxed framing page has no origin to name.
-  const post = (message, origin = '*') => {
+  const post = (message, origin = canUseOpener ? openerOrigin : '*') => {
     if (peer && (peer !== windowRef || isEmbeddedInline()))
       peer.postMessage(message, origin);
   };
   // Views apply one at a time, in the order they arrive.
   let queue = ready;
-  const onMessage = (event) => {
-    if (event.source !== peer || event.data?.type !== EMBED_VIEW_MESSAGE)
+  const replyReady = (origin) => post({
+    type: EMBED_READY_MESSAGE,
+    ...(viewer.scene?.canvas ? {canvasInitialized: true} : {}),
+  }, origin);
+  const actualCamera = () => {
+    const position = viewer.camera?.positionCartographic;
+    if (!position) return undefined;
+    const deg = Cesium.Math.toDegrees;
+    return { lat: deg(position.latitude), lon: deg(position.longitude), altitude_m: position.height,
+      heading_deg: deg(viewer.camera.heading), pitch_deg: deg(viewer.camera.pitch) };
+  };
+  // Acknowledge the camera after a rendered frame. Background tabs may pause
+  // Cesium, so bound the wait and still return the measured camera.
+  const rendered = () => new Promise((resolve) => {
+    if (!viewer.scene?.postRender) { resolve(); return; }
+    const finish = () => { clearTimeout(timer); remove(); resolve(); };
+    const remove = viewer.scene.postRender.addEventListener(finish);
+    const timer = setTimeout(finish, 500);
+    viewer.scene.requestRender();
+  });
+  const canvas = viewer.scene?.canvas;
+  let interacted = false;
+  let pins = [], appliedId = null;
+  const pan = (event) => { if (event.buttons) interacted = true; };
+  const zoomed = () => { interacted = true; };
+  const keyboard = (event) => { if (/^(Arrow|[+\-])/u.test(event.key)) interacted = true; };
+  const selectPin = (event) => {
+    const rect = canvas.getBoundingClientRect();
+    const at = new Cesium.Cartesian2(event.clientX - rect.left, event.clientY - rect.top);
+    let nearest = 19, index = -1;
+    pins.forEach((pin, candidate) => {
+      if (pin.type !== 'pin') return;
+      const world = Cesium.Cartesian3.fromDegrees(pin.longitude, pin.latitude);
+      const point = Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, world);
+      if (!point) return;
+      const distance = Cesium.Cartesian2.distance(at, point);
+      if (distance < nearest) { nearest = distance; index = candidate; }
+    });
+    if (index >= 0) post({type:'gev:pin-selected', id:appliedId, index});
+  };
+  canvas?.addEventListener?.('pointermove', pan);
+  canvas?.addEventListener?.('wheel', zoomed, {passive:true});
+  canvas?.addEventListener?.('keydown', keyboard);
+  canvas?.addEventListener?.('click', selectPin);
+  const viewport = (userMoved = false) => {
+    const box = viewer.camera?.computeViewRectangle?.();
+    if (!box) {
+      if (userMoved) post({type:'gev:viewport', interacted:true, actualCamera:actualCamera()});
       return;
+    }
+    const {west, east, north, south} = box;
+    const deg = Cesium.Math.toDegrees;
+    post({type:'gev:viewport', west:deg(west), east:deg(east), north:deg(north), south:deg(south), interacted: userMoved, actualCamera:actualCamera()});
+  };
+  const stopViewport = viewer.camera?.moveEnd?.addEventListener(() => { const moved = interacted; interacted = false; viewport(moved); });
+  // Coordinate-only camera tour: linear legs, six seconds per leg, two-second stops.
+  let tour = null, tourFrame = null;
+  const stopTour = () => { tour = null; if (tourFrame !== null) cancelAnimationFrame(tourFrame); tourFrame = null; };
+  signal?.addEventListener('abort', stopTour, {once:true});
+  const tickTour = (now) => {
+    if (!tour || tour.paused) return;
+    const elapsed = tour.elapsed + now - tour.started;
+    const leg = Math.floor(elapsed / 8000), fraction = Math.min(1, (elapsed % 8000) / 6000);
+    const a = tour.points[Math.min(leg,tour.points.length-1)], b = tour.points[Math.min(leg+1,tour.points.length-1)];
+    const longitudeDelta = ((b.longitude-a.longitude+540)%360)-180;
+    viewer.camera.setView({destination:Cesium.Cartesian3.fromDegrees(a.longitude+longitudeDelta*fraction,a.latitude+(b.latitude-a.latitude)*fraction,1500),orientation:{heading:0,pitch:Cesium.Math.toRadians(-55),roll:0}});
+    viewer.scene?.requestRender?.();
+    if (leg >= tour.points.length-1) { stopTour(); return; }
+    tourFrame = requestAnimationFrame(tickTour);
+  };
+  const onMessage = (event) => {
+    if (event.source !== peer || canUseOpener && event.origin !== openerOrigin) return;
+    if (event.data?.type === 'gev:hello') {
+      void ready.then(() => { if (!signal?.aborted) replyReady(event.origin || '*'); });
+      return;
+    }
+    if (event.data?.type === 'gev:camera') {
+      post({type:'gev:camera', actualCamera:actualCamera()},event.origin || '*');
+      return;
+    }
+    if (event.data?.type === 'gev:tilt') {
+      if (['up','down'].includes(event.data.direction)) {
+        stopTour();
+        const camera=viewer.camera;
+        camera.setView({orientation:{heading:camera.heading,pitch:Math.max(-Math.PI/2,Math.min(-0.1,camera.pitch+(event.data.direction==='up'?0.12:-0.12))),roll:camera.roll}});
+        viewer.scene?.requestRender?.();
+      }
+      return;
+    }
+    if (event.data?.type === 'gev:play-route') {
+      const {action,points}=event.data;
+      if (action==='stop') stopTour();
+      else if (action==='pause' && tour && !tour.paused) { tour.elapsed+=performance.now()-tour.started; tour.paused=true; cancelAnimationFrame(tourFrame); }
+      else if (action==='play') {
+        if (tour?.paused) { tour.paused=false; tour.started=performance.now(); tourFrame=requestAnimationFrame(tickTour); }
+        else if (Array.isArray(points) && points.length>=2 && points.length<=500 && points.every(p=>Number.isFinite(p.latitude)&&Math.abs(p.latitude)<=90&&Number.isFinite(p.longitude)&&Math.abs(p.longitude)<=180)) {
+          stopTour(); viewer.camera.cancelFlight?.(); tour={points,elapsed:0,started:performance.now(),paused:false}; tourFrame=requestAnimationFrame(tickTour);
+        }
+      }
+      return;
+    }
+    if (event.data?.type === 'gev:zoom') {
+      const camera = viewer.camera;
+      const height = camera?.positionCartographic?.height;
+      if (Number.isFinite(height) && ['in','out'].includes(event.data.direction)) {
+        const distance = Math.max(1, Math.abs(height) * 0.35);
+        if (event.data.direction === 'in') camera.zoomIn(distance);
+        else camera.zoomOut(distance);
+        viewer.scene?.requestRender?.();
+        viewport(true);
+      }
+      return;
+    }
+    if (event.data?.type !== EMBED_VIEW_MESSAGE) return;
+    stopTour();
     const { id = null } = event.data;
     const replyOrigin =
       isEmbeddedInline() || !event.origin || event.origin === 'null'
         ? '*'
         : event.origin;
+    if (event.data.clear === true) {
+      queue = queue.then(async () => {
+        if (signal?.aborted) return;
+        try {
+          pins = [];
+          appliedId = id;
+          const result = await run('clear_annotations', {});
+          if (result?.ok !== false) viewApplied();
+          post({ type: EMBED_APPLIED_MESSAGE, id, steps: [{step: 'clear_annotations', ok: result?.ok !== false, error: result?.error}] }, replyOrigin);
+        } catch (error) {
+          post({ type: EMBED_APPLIED_MESSAGE, id, steps: [{step: 'clear_annotations', ok: false, error: String(error?.message || error)}] }, replyOrigin);
+        }
+      });
+      return;
+    }
     let view;
     try {
       view = createView(event.data.view);
@@ -304,24 +461,41 @@ export function installViews({
     }
     queue = queue.then(async () => {
       if (signal?.aborted) return;
-      const steps = await applyView(view, { viewer, dataManager, run, signal });
+      let steps;
+      try { steps = await applyView(view, {viewer, dataManager, run, signal, immediateCamera: true}); }
+      catch (error) {
+        post({type: EMBED_APPLIED_MESSAGE, id, ok:false, error: String(error?.message || error)}, replyOrigin);
+        return;
+      }
+      pins = view.annotations;
+      appliedId = id;
+      await rendered();
       post(
         {
           type: EMBED_APPLIED_MESSAGE,
           id,
+          actualCamera: actualCamera(),
           ok: steps.every((step) => step.ok),
           steps,
         },
         replyOrigin,
       );
+      if (steps.every((step) => step.ok)) viewApplied();
+      viewport();
     });
   };
   windowRef.addEventListener('message', onMessage);
   void ready.then(() => {
-    if (!signal?.aborted) post({ type: EMBED_READY_MESSAGE });
+    if (!signal?.aborted) replyReady();
   });
   return () => {
+    loadingCover?.remove();
     stopRendering();
+    stopViewport?.();
+    canvas?.removeEventListener?.('pointermove', pan);
+    canvas?.removeEventListener?.('wheel', zoomed);
+    canvas?.removeEventListener?.('keydown', keyboard);
+    canvas?.removeEventListener?.('click', selectPin);
     windowRef.removeEventListener('message', onMessage);
   };
 }

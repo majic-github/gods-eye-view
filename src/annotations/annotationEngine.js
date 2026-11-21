@@ -916,7 +916,7 @@ export function createAnnotationEngine({
     if (type === 'arrow') {
       return {
         ...base,
-        label: appendDistance(base.label, resolved.distanceM),
+        label: spec.showDistance === false ? base.label : appendDistance(base.label, resolved.distanceM),
         anchor: {
           lon: resolved.from.lon,
           lat: resolved.from.lat,

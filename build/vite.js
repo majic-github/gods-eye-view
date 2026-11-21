@@ -209,6 +209,9 @@ export function createBrowserViteConfig({
     // framing + CSP hardening (one constant, no drift).
     preview: { headers: BROWSER_HEADERS },
     define: {
+      'import.meta.env.GEV_EMBED_FRAME_ANCESTORS': JSON.stringify(
+        process.env.GEV_EMBED_FRAME_ANCESTORS || '',
+      ),
       'import.meta.env.GOOGLE_MAPS_API_KEY': JSON.stringify(googleApiKey),
       'import.meta.env.CESIUM_ION_TOKEN': JSON.stringify(cesiumToken),
       // Mapillary client tokens are public by design (see SECURITY.md).

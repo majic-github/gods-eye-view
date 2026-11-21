@@ -14,6 +14,7 @@ import {
   governorRequestRender,
 } from '../renderGovernor.js';
 import { describeError } from './errors.js';
+import { isEmbedded } from './embed.js';
 import { t } from '../i18n/index.js';
 
 /** Construct the application globe using the caller's local configuration. */
@@ -64,11 +65,16 @@ export async function createApplicationScene({
     googleApiKey || googleTokens || cesiumToken
       ? t('Loading Google 3D Tiles...')
       : t('Loading the keyless globe...');
-  const photoreal = await loadPhotorealisticTileset(Cesium, {
-    googleApiKey,
-    googleTokens,
-    cesiumToken,
-  });
+  const embedded = isEmbedded();
+  const loadPhotoreal = () => loadPhotorealisticTileset(Cesium, { googleApiKey, googleTokens, cesiumToken });
+  const photoreal = embedded ? { tileset: null, errors: [] } : await loadPhotoreal();
+  const createPhotorealTileset = embedded && (googleApiKey || googleTokens || cesiumToken)
+    ? async () => {
+        const result = await loadPhotoreal();
+        if (!result.tileset) throw new Error('3D imagery unavailable');
+        return result.tileset;
+      }
+    : undefined;
   const tileset = photoreal.tileset;
   // A provider can finish after cancellation; retain ownership of its result.
   defer(() => {
@@ -107,6 +113,7 @@ export async function createApplicationScene({
     requestRender: governorRequestRender,
     ...mapOptions,
     googleTileset: tileset,
+    createPhotorealTileset,
     cesiumToken,
     initialStack: tileset ? 'photoreal' : 'esri-imagery',
     // Task 5 (height-datum fix): rebroadcast stack changes as a window
@@ -122,9 +129,21 @@ export async function createApplicationScene({
     onError: (message) => console.warn('[MapStack]', message),
   });
   defer(() => mapStackController.destroy());
-  await mapStackController.setStack(tileset ? 'photoreal' : 'esri-imagery', {
-    silent: true,
-  });
+  if (embedded) {
+    // Neither a basemap request nor Google/ion fallback can delay the embed
+    // handshake. The existing globe accepts the requested camera immediately.
+    void mapStackController.setStack('esri-imagery', { silent: true });
+    if (createPhotorealTileset) {
+      const upgrade = () => {
+        if (!signal.aborted) void mapStackController.setStack('photoreal', { silent:true });
+      };
+      // Let the host's first view pick its camera before imagery upgrades.
+      window.addEventListener('gev:embed-view-applied', upgrade, { once:true });
+      defer(() => window.removeEventListener('gev:embed-view-applied', upgrade));
+    }
+  } else {
+    await mapStackController.setStack(tileset ? 'photoreal' : 'esri-imagery', { silent: true });
+  }
 
   signal.throwIfAborted();
   return { viewer, tileset, mapStackController, operations };

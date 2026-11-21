@@ -151,3 +151,9 @@ test('inherited and unknown style keys do not corrupt a restored view', () => {
     assert.equal(view.camera.lat, 10);
   }
 });
+
+test('coordinate-only plan arrows retain the explicit distance-label opt-out', () => {
+  const view=createView({camera:{lat:25,lon:-80},annotations:[{type:'arrow',latitude:25,longitude:-80,toLatitude:26,toLongitude:-81,label:'Visit order',showDistance:false}]});
+  assert.equal(view.annotations[0].showDistance,false);
+  assert.equal(viewFromParams(viewToParams(view)).annotations[0].showDistance,false);
+});
