@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MapSourceController } from './controller.js';
+import { createEsriImagery } from './imagery.js';
 import { createDefaultMapSources } from './defaultSources.js';
 
 function event() {
@@ -253,6 +254,12 @@ test('slow terrain cannot overwrite a newer source and a 3D view never starts un
   env.controller.destroy();
 });
 
+test('the keyless Esri layer can be constructed without a metadata request', () => {
+  const provider = createEsriImagery();
+  assert.match(provider.url, /World_Imagery\/MapServer\/tile\/\{z\}\/\{y\}\/\{x\}$/);
+  assert.match(provider.credit.html, /Esri, Maxar, Earthstar Geographics/);
+});
+
 test('Esri construction fallback reports and attributes the source actually rendered', async () => {
   const env = publicFixture();
   env.registry.sources.find(
@@ -267,7 +274,9 @@ test('Esri construction fallback reports and attributes the source actually rend
     'Esri Satellite is unavailable; using OSM',
   );
   assert.equal(env.imagery[0].provider, env.providers.get('osm'));
-  assert.equal(env.credits.size, 0);
+  assert.deepEqual([...env.credits].map(credit => credit.html), [
+    '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>',
+  ]);
   env.controller.destroy();
 });
 
@@ -282,7 +291,9 @@ test('one Esri tile failure stays put, two fall back, and stale errors cannot re
   errorEvent.raise();
   await settle();
   assert.equal(env.controller.getActiveId(), 'osm');
-  assert.equal(env.credits.size, 0);
+  assert.deepEqual([...env.credits].map(credit => credit.html), [
+    '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>',
+  ]);
   assert.equal(
     env.controller.getState().lastError,
     'Esri Satellite tile requests failed; using OSM',

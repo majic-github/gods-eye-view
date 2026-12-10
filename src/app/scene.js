@@ -68,7 +68,8 @@ export async function createApplicationScene({
   const embedded = isEmbedded();
   const loadPhotoreal = () => loadPhotorealisticTileset(Cesium, { googleApiKey, googleTokens, cesiumToken });
   const photoreal = embedded ? { tileset: null, errors: [] } : await loadPhotoreal();
-  const createPhotorealTileset = embedded && (googleApiKey || googleTokens || cesiumToken)
+  const standard = embedded && new URLSearchParams(window.location.search).get('standard') === '1';
+  const createPhotorealTileset = embedded && !standard && (googleApiKey || googleTokens || cesiumToken)
     ? async () => {
         const result = await loadPhotoreal();
         if (!result.tileset) throw new Error('3D imagery unavailable');
@@ -129,6 +130,20 @@ export async function createApplicationScene({
     onError: (message) => console.warn('[MapStack]', message),
   });
   defer(() => mapStackController.destroy());
+  if (embedded) {
+    const imageryStatus = document.createElement('small');
+    imageryStatus.setAttribute('role', 'status');
+    imageryStatus.setAttribute('data-gev-imagery-status', '');
+    imageryStatus.textContent = t('3D imagery unavailable');
+    imageryStatus.hidden = true;
+    imageryStatus.style.cssText = 'position:absolute;top:8px;left:8px;z-index:5;background:#06162b;color:white;padding:4px 8px;border-radius:4px';
+    document.body.appendChild(imageryStatus);
+    defer(() => imageryStatus.remove());
+    const updateImagery = ({ activeId, switchOrigin }) => {
+      imageryStatus.hidden = activeId !== 'osm' || switchOrigin !== 'automatic';
+    };
+    defer(mapStackController.subscribe(updateImagery));
+  }
   if (embedded) {
     // Neither a basemap request nor Google/ion fallback can delay the embed
     // handshake. The existing globe accepts the requested camera immediately.
