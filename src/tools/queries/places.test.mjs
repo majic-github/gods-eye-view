@@ -178,6 +178,7 @@ test('the place and route services read the app routes and translate failures', 
       headers: { 'Content-Type': 'application/json', ...headers },
     });
   const search = createPlaceSearchService({
+    enableNearbyPlaces: true,
     fetchImpl: async (url) => {
       requested.push(url);
       return url.includes('nearby')
@@ -202,6 +203,7 @@ test('the place and route services read the app routes and translate failures', 
   ]);
 
   const limited = createPlaceSearchService({
+    enableNearbyPlaces: true,
     fetchImpl: async () =>
       respond({ error: 'Rate limit exceeded', places: [] }, 429, {
         'Retry-After': '30',
@@ -273,4 +275,9 @@ test('place answers say when the search limits may have left places out', async 
   });
   assert.equal(wide.data.searched_radius_km, 50);
   assert.match(wide.summary, /searched within 50 km of the center/);
+});
+
+test('the default place tool skips nearby lookup', async () => {
+  const service = createPlaceSearchService({ fetchImpl: () => assert.fail('Unexpected nearby request') });
+  assert.deepEqual(await service.nearby({ latitude: 1, longitude: 2, radiusM: 50 }), { configured: false, places: [] });
 });

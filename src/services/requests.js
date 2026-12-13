@@ -1,3 +1,4 @@
+import { keylessHudSummaryResponse } from '../hudSummaryResponse.js';
 import { isUnavailableCapability } from '../sources/capability.js';
 import { createOverpassFeatureSource } from '../sources/overpassFeatures.js';
 /** Parse bounded retry information from a service response. */
@@ -16,6 +17,7 @@ export function createApplicationRequestServices({
   signal: lifetime,
   endpoints = {},
   features,
+  enableHudSummary = import.meta.env?.DEV === true && import.meta.env?.VITE_ENABLE_DEV_LOCAL_APIS === '1',
   boundaryProbe = { timeoutMs: 3000, retryMs: 30_000 },
 } = {}) {
   const urls = {
@@ -179,6 +181,7 @@ export function createApplicationRequestServices({
       // The capability probe, asked once per page: true or false from a
       // server that answers it, null (unknown) from one that does not.
       configured() {
+        if (!enableHudSummary) return Promise.resolve(false);
         summaryCapability ??= request(`${urls.summary}/status`, {
           signal: AbortSignal.timeout(3000),
         }).then(
@@ -194,6 +197,11 @@ export function createApplicationRequestServices({
         return summaryCapability;
       },
       async summarize(context, { signal } = {}) {
+        if (!enableHudSummary) {
+          signal?.throwIfAborted();
+          const { statusCode, payload } = keylessHudSummaryResponse();
+          return { ok: true, status: statusCode, headers: new Headers(), data: payload };
+        }
         return request(urls.summary, {
           method: 'POST',
           signal,

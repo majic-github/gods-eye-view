@@ -135,6 +135,7 @@ export function placeFromGeocodeResult(result) {
 /** Search points of interest; `configured` is false when the server has no search key. */
 export function createPlaceSearchService({
   fetchImpl = (...args) => globalThis.fetch(...args),
+  enableNearbyPlaces = import.meta.env?.DEV === true && import.meta.env?.VITE_ENABLE_DEV_LOCAL_APIS === '1',
 } = {}) {
   async function read(path, params, signal) {
     const response = await fetchImpl(`${path}?${new URLSearchParams(params)}`, {
@@ -160,7 +161,9 @@ export function createPlaceSearchService({
         signal,
       );
     },
-    nearby({ latitude, longitude, radiusM }, { signal } = {}) {
+    async nearby({ latitude, longitude, radiusM }, { signal } = {}) {
+      signal?.throwIfAborted();
+      if (!enableNearbyPlaces) return { configured: false, places: [] };
       return read(
         '/api/google/nearby-places',
         { lat: latitude, lon: longitude, radiusM },

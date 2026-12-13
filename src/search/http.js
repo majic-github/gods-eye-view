@@ -51,6 +51,7 @@ export function createHttpGeospatialProvider({
   fetchImpl = (...args) => fetch(...args),
   resolveApiKey,
   endpoints = {},
+  enableNearbyPlaces = import.meta.env?.DEV === true && import.meta.env?.VITE_ENABLE_DEV_LOCAL_APIS === '1',
 } = {}) {
   const urls = {
     // Same-origin like its siblings below: Google's Geocoding web service
@@ -107,6 +108,8 @@ export function createHttpGeospatialProvider({
       );
     },
     async nearby({ latitude, longitude, radiusM = 250 }, options) {
+      options?.signal?.throwIfAborted();
+      if (!enableNearbyPlaces) return [];
       return places(
         await json(
           urls.nearby,

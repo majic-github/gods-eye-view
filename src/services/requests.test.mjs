@@ -6,6 +6,7 @@ test('independent compatible endpoints receive normalized requests without chang
   const requests = [];
   const original = globalThis.fetch;
   const services = createApplicationRequestServices({
+    enableHudSummary: true,
     endpoints: { regional: '/custom/region', terrain: '/custom/floors', summary: '/custom/summary' },
     fetchImpl: async (url, init) => {
       requests.push({ url, init });
@@ -105,6 +106,7 @@ test('the summary capability probe is asked once and unknown when unanswered', a
   ]) {
     const seen = [];
     const services = createApplicationRequestServices({
+      enableHudSummary: true,
       fetchImpl: async (url, init) => {
         seen.push(`${init.method || 'GET'} ${url}`);
         return answer();
@@ -114,4 +116,10 @@ test('the summary capability probe is asked once and unknown when unanswered', a
     assert.equal(await services.summary.configured(), expected);
     assert.deepEqual(seen, ['GET /api/openai/hud-summary/status']);
   }
+});
+
+test('the default summary service skips both requests', async () => {
+  const services = createApplicationRequestServices({ fetchImpl: () => assert.fail('Unexpected summary request') });
+  assert.equal(await services.summary.configured(), false);
+  assert.equal((await services.summary.summarize({})).data.configured, false);
 });

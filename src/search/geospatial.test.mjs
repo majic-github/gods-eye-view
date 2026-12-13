@@ -109,6 +109,7 @@ test('compatible HTTP endpoints retain units and never place a server credential
   const urls = [];
   const service = createGeospatialServices({
     providers: createHttpGeospatialProvider({
+      enableNearbyPlaces: true,
       endpoints: {
         reverse: '/geo/reverse',
         textSearch: '/geo/search',
@@ -145,6 +146,7 @@ test('HTTP refusal cancels its response and does not retry another destination',
   let cancelled = 0,
     calls = 0;
   const provider = createHttpGeospatialProvider({
+      enableNearbyPlaces: true,
     fetchImpl: async () => {
       calls++;
       return {
@@ -237,4 +239,9 @@ test('regional place lookup uses bundled Natural Earth with networking unavailab
     'Edwards Plateau',
   );
   assert.equal((await lookup({ latitude: 26, longitude: -90 })).kind, 'marine');
+});
+
+test('the default HTTP provider skips nearby lookup', async () => {
+  const provider = createHttpGeospatialProvider({ fetchImpl: () => assert.fail('Unexpected nearby request') });
+  assert.deepEqual(await provider.nearby(point), []);
 });
